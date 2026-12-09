@@ -2045,4 +2045,6 @@ Aby ustawienie zadziałało, może być konieczne wielokrotne zastosowanie.</str
     <string name="deep_link_unsupported">This link isn\'t supported by this version of Essentials</string>
     <string name="action_copy_link">Copy link</string>
     <string name="action_set_value">Set value</string>
+    <string name="btn_import_config">Wczytaj konfigurację</string>
+    <string name="btn_export_config">Eksportuj konfigurację</string>
 </resources>
