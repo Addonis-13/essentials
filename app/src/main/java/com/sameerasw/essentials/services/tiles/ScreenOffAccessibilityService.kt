@@ -927,11 +927,17 @@ class ScreenOffAccessibilityService :
         if (currentWindows.isNullOrEmpty()) return false
         val screenHeight = resources.displayMetrics.heightPixels
         val bounds = android.graphics.Rect()
+        // While the shade collapses, focus moves back to the app at once but the shade window
+        // stays listed until its animation ends; an app holding focus means the shade is closing.
+        val appFocused = currentWindows.any {
+            it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused
+        }
         return currentWindows.any { window ->
             if (window.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM) return@any false
             val title = window.title?.toString().orEmpty()
             if (VolumePanelDetector.isVolumePanel(window)) return@any false
             val titled = SHADE_WINDOW_TITLES.any { title.contains(it, ignoreCase = true) }
+            if (titled && appFocused && !window.isFocused) return@any false
             window.getBoundsInScreen(bounds)
             bounds.height() >= screenHeight * (if (titled) 0.2f else 0.4f) &&
                 (titled || !BubbleWindowDetector.isBubbleWindow(window))
