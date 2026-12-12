@@ -10,11 +10,15 @@ object VolumePanelDetector {
     private const val CACHE_MS = 400L
     private val VOLUME_IDS = listOf("$SYSTEM_UI:id/volume_dialog", "$SYSTEM_UI:id/volume_dialog_container")
 
+    private val SHADE_TITLES = listOf("NotificationShade", "Notification shade", "Quick settings", "QuickSettings")
+
     private val cache = HashMap<Int, Pair<Long, Boolean>>()
 
     fun isVolumePanel(window: AccessibilityWindowInfo): Boolean {
         if (window.type != AccessibilityWindowInfo.TYPE_SYSTEM) return false
         if (window.title?.contains("Volume", ignoreCase = true) == true) return true
+        // Walking the shade's node tree takes ~100 ms and delays shade detection; it is never the volume panel.
+        if (SHADE_TITLES.any { window.title?.contains(it, ignoreCase = true) == true }) return false
         val now = SystemClock.uptimeMillis()
         synchronized(cache) {
             cache[window.id]?.takeIf { now - it.first < CACHE_MS }?.let { return it.second }
