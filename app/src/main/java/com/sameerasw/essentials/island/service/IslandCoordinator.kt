@@ -538,7 +538,7 @@ class IslandCoordinator(
             when {
                 isShadeExpanded == expanded -> Unit
                 expanded -> applyShadeExpanded.run()
-                else -> mainHandler.postDelayed(applyShadeExpanded, SETTLE_MS)
+                else -> mainHandler.postDelayed(applyShadeExpanded, SHADE_SETTLE_MS)
             }
         }
     }
@@ -1173,6 +1173,10 @@ class IslandCoordinator(
         const val OUTSIDE_DISMISS_GRACE_MS = 1000L
         const val HIDE_SETTLE_MS = 700L
         const val SETTLE_MS = 300L
+
+        // The shade window is only reported gone once its collapse animation has finished,
+        // so a long settle here just leaves an empty gap before the island comes back.
+        const val SHADE_SETTLE_MS = 100L
         const val MAX_ATTACH_RETRIES = 4
         const val ATTACH_RETRY_BASE_MS = 60L
         const val HOLD_TICK_MS = 1000L
