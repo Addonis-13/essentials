@@ -190,14 +190,25 @@ class IslandCoordinator(
         } else {
             isLandscape && !settings.isIslandKeepOnLandscapeEnabled()
         }
+    private val isHiddenByShowWhen: Boolean
+        get() = when (settings.getIslandShowWhen()) {
+            SettingsRepository.ISLAND_SHOW_WHEN_ALWAYS -> false
+            SettingsRepository.ISLAND_SHOW_WHEN_SCREEN_ON -> isScreenOff
+            else -> isScreenOff || keyguardManager?.isKeyguardLocked == true
+        }
     private val isContentSuppressed: Boolean
         get() = isWindowSuppressed ||
-            when (settings.getIslandShowWhen()) {
-                SettingsRepository.ISLAND_SHOW_WHEN_ALWAYS -> false
-                SettingsRepository.ISLAND_SHOW_WHEN_SCREEN_ON -> isScreenOff
-                else -> isScreenOff || keyguardManager?.isKeyguardLocked == true
-            } ||
+            isHiddenByShowWhen ||
             (settings.isIslandHideOnShadeEnabled() && isShadeExpanded)
+
+    // The island only steps aside for the shade (or is settling after it closes): keep the
+    // status bar icons it replaces hidden, so they don't flash in until the island returns.
+    private val isOnlyHiddenByShade: Boolean
+        get() = settings.isIslandHideOnShadeEnabled() &&
+            (isShadeExpanded || pendingShadeExpanded) &&
+            !isWindowSuppressed &&
+            !isHiddenByShowWhen &&
+            !controller.isDismissed
 
     private val compactGestures = CompactGestureController(
         context = service,
@@ -1098,6 +1109,7 @@ class IslandCoordinator(
             isFullscreenApp && settings.isIslandKeepInFullscreenEnabled() && settings.isIslandDisableInteractionsInFullscreenEnabled(),
         )
         syncGestureHitbox()
+        if (running) syncStatusBar()
     }
 
     private fun complicationCount(state: IslandUiState): Int =
@@ -1113,6 +1125,7 @@ class IslandCoordinator(
             return
         }
         val state = controller.state.value
+        if (state.stage == IslandStage.Hidden && isOnlyHiddenByShade) return
         val peekOrExpanded = dynamic && (state.stage == IslandStage.Line || state.stage == IslandStage.Expanded)
         val crowdedCompact = compact && state.stage == IslandStage.Compact && complicationCount(state) >= 2
         val flags = mutableSetOf<String>()
