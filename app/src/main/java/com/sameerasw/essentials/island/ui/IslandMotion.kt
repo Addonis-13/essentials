@@ -54,6 +54,15 @@ object IslandMotion {
     val SQUASH_MS get() = scaled(SQUASH_MS_BASE)
     fun squash(): FiniteAnimationSpec<Float> = motionSpring(Spring.DampingRatioNoBouncy, 380f)
 
+    /** Set while the island hides because the notification shade is opening: it has to get out of the way fast. */
+    @Volatile
+    var quickHide = false
+    fun hideSquash(): FiniteAnimationSpec<Float> =
+        if (quickHide) motionSpring(Spring.DampingRatioNoBouncy, 900f) else squash()
+    val HIDE_WAIT_MS get() = if (quickHide) 0 else HIDE_BUBBLE_MS
+    val VANISH_HIDE_MS get() = if (quickHide) QUICK_VANISH_MS else 220
+    private const val QUICK_VANISH_MS = 120
+
     fun release(): FiniteAnimationSpec<Float> = motionSpring(Spring.DampingRatioNoBouncy, 380f)
 
     fun fling(): FiniteAnimationSpec<Float> = motionSpring(Spring.DampingRatioNoBouncy, 700f)

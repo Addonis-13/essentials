@@ -1093,6 +1093,7 @@ class IslandCoordinator(
             lastContentSuppressed = contentSuppressed
             plugins.forEach { it.onSuppressionChanged(contentSuppressed) }
         }
+        IslandMotion.quickHide = settings.isIslandHideOnShadeEnabled() && isShadeExpanded
         controller.setSuppressed(contentSuppressed || revealing || hiding)
         windowHost.setInteractionsDisabled(
             isFullscreenApp && settings.isIslandKeepInFullscreenEnabled() && settings.isIslandDisableInteractionsInFullscreenEnabled(),

@@ -571,7 +571,7 @@ private fun IslandRootContent(
             outgoing = leaving
             launch {
                 launch { outgoingMotion.animateTo(if (growing) 1f else -1f, IslandMotion.collapseFloat()) }
-                outgoingAlpha.animateTo(0f, motionTween(durationMillis = if (key.stage == IslandStage.Hidden) 320 else 90))
+                outgoingAlpha.animateTo(0f, motionTween(durationMillis = if (key.stage == IslandStage.Hidden && !IslandMotion.quickHide) 320 else 90))
                 if (outgoing == leaving) outgoing = null
             }
         }
@@ -681,7 +681,7 @@ private fun IslandRootContent(
             catchUpAnim.animateTo(
                 0f,
                 when (stage) {
-                    IslandStage.Hidden -> IslandMotion.squash()
+                    IslandStage.Hidden -> IslandMotion.hideSquash()
                     IslandStage.Line, IslandStage.Expanded -> IslandMotion.sizeFloat()
                     else -> IslandMotion.hideBubble()
                 },
@@ -713,11 +713,11 @@ private fun IslandRootContent(
             squash.animateTo(0f, IslandMotion.sizeFloat())
             return@LaunchedEffect
         }
-        if (dismissPull.value >= DISMISS_TUCKED && !spec.landscape) squash.snapTo(1f) else squash.animateTo(1f, IslandMotion.squash())
-        withTimeoutOrNull(IslandMotion.HIDE_BUBBLE_MS.toLong()) {
+        if (dismissPull.value >= DISMISS_TUCKED && !spec.landscape) squash.snapTo(1f) else squash.animateTo(1f, IslandMotion.hideSquash())
+        withTimeoutOrNull(IslandMotion.HIDE_WAIT_MS.toLong()) {
             snapshotFlow { catchUpAnim.value }.first { it <= 0.02f }
         }
-        if (visible) vanish.animateTo(1f, motionTween(VANISH_MS))
+        if (visible) vanish.animateTo(1f, motionTween(IslandMotion.VANISH_HIDE_MS))
         visible = false
         dismissPull.snapTo(0f)
     }
