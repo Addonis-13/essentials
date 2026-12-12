@@ -669,6 +669,9 @@ class ScreenOffAccessibilityService :
                 flags = flags or
                     AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS or
                     AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+                // The system holds every event back by this timeout before delivering it; window
+                // scans are already coalesced, so a short one lets the shade be noticed sooner.
+                notificationTimeout = WINDOW_EVENT_TIMEOUT_MS
             }
         updateSnippetTextListening()
         wallpaperDockHandler.updateEventSubscription()
@@ -1323,6 +1326,7 @@ class ScreenOffAccessibilityService :
     companion object {
         private val SHADE_WINDOW_TITLES = listOf("NotificationShade", "Notification shade", "Quick settings", "QuickSettings")
         private const val UNLOCK_SHADE_GRACE_MS = 1500L
+        private const val WINDOW_EVENT_TIMEOUT_MS = 20L
 
         var instance: ScreenOffAccessibilityService? = null
 
