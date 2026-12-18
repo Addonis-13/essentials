@@ -552,8 +552,8 @@ class ScreenOffAccessibilityService :
 
                         Intent.ACTION_USER_PRESENT -> {
                             lastUnlockAt = android.os.SystemClock.elapsedRealtime()
-                            windowHandler.removeCallbacks(shadeRecheckRunnable)
-                            windowHandler.postDelayed(shadeRecheckRunnable, UNLOCK_SHADE_GRACE_MS + 100)
+                            windowHandler.removeCallbacks(unlockGraceEndRunnable)
+                            windowHandler.postDelayed(unlockGraceEndRunnable, UNLOCK_SHADE_GRACE_MS + 100)
                             faceUnlockBrightnessHandler.onUserPresent()
                             aodWallpaperOverlayHandler.onUserPresent()
                             statusGlanceHandler.onUserPresent()
@@ -876,6 +876,10 @@ class ScreenOffAccessibilityService :
     private val windowScanQueued = AtomicBoolean(false)
     private val shadeRecheckRunnable = Runnable { requestWindowScan() }
 
+    // Rescan once the unlock grace is over, so a shade pulled down during it is still caught. Kept apart from
+    // shadeRecheckRunnable, which every window event reschedules to +300 ms, i.e. back inside the grace.
+    private val unlockGraceEndRunnable = Runnable { requestWindowScan() }
+
     @Volatile
     private var lastUnlockAt = 0L
 
@@ -905,8 +909,8 @@ class ScreenOffAccessibilityService :
         }
         if (keyguardWasLocked && !keyguardLocked) {
             lastUnlockAt = android.os.SystemClock.elapsedRealtime()
-            windowHandler.removeCallbacks(shadeRecheckRunnable)
-            windowHandler.postDelayed(shadeRecheckRunnable, UNLOCK_SHADE_GRACE_MS + 100)
+            windowHandler.removeCallbacks(unlockGraceEndRunnable)
+            windowHandler.postDelayed(unlockGraceEndRunnable, UNLOCK_SHADE_GRACE_MS + 100)
         }
         keyguardWasLocked = keyguardLocked
         val shadeExpanded = try {
