@@ -551,9 +551,15 @@ class ScreenOffAccessibilityService :
                         }
 
                         Intent.ACTION_USER_PRESENT -> {
-                            lastUnlockAt = android.os.SystemClock.elapsedRealtime()
-                            windowHandler.removeCallbacks(unlockGraceEndRunnable)
-                            windowHandler.postDelayed(unlockGraceEndRunnable, UNLOCK_SHADE_GRACE_MS + 100)
+                            // Only a fallback: the window scan normally starts the grace when the keyguard drops
+                            // and may already have ended it, so don't restart it for the same unlock.
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (now - lastUnlockAt > UNLOCK_SHADE_GRACE_MS) {
+                                lastUnlockAt = now
+                                unlockSettled = false
+                                windowHandler.removeCallbacks(unlockGraceEndRunnable)
+                                windowHandler.postDelayed(unlockGraceEndRunnable, UNLOCK_SHADE_GRACE_MS + 100)
+                            }
                             faceUnlockBrightnessHandler.onUserPresent()
                             aodWallpaperOverlayHandler.onUserPresent()
                             statusGlanceHandler.onUserPresent()
@@ -887,6 +893,11 @@ class ScreenOffAccessibilityService :
     // unlock animation, while USER_PRESENT only arrives once it is over: start the grace as soon as the keyguard drops.
     @Volatile
     private var keyguardWasLocked = false
+
+    // Set once an app window holds focus after the unlock: the unlock animation is over and the grace can end early,
+    // so a shade pulled down right after unlocking hides the island at once.
+    @Volatile
+    private var unlockSettled = true
     private var shadeExpandedNow = false
 
     // Window queries are binder calls, so they run on their own thread, once per burst of events, and only the results hop to main
@@ -909,13 +920,22 @@ class ScreenOffAccessibilityService :
         }
         if (keyguardWasLocked && !keyguardLocked) {
             lastUnlockAt = android.os.SystemClock.elapsedRealtime()
+            unlockSettled = false
             windowHandler.removeCallbacks(unlockGraceEndRunnable)
             windowHandler.postDelayed(unlockGraceEndRunnable, UNLOCK_SHADE_GRACE_MS + 100)
         }
         keyguardWasLocked = keyguardLocked
+        if (!unlockSettled && !keyguardLocked && snapshot?.any {
+                it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused
+            } == true
+        ) {
+            unlockSettled = true
+        }
+        val inUnlockGrace = !unlockSettled &&
+            android.os.SystemClock.elapsedRealtime() - lastUnlockAt <= UNLOCK_SHADE_GRACE_MS
         val shadeExpanded = try {
             isScreenOn && !keyguardLocked &&
-                android.os.SystemClock.elapsedRealtime() - lastUnlockAt > UNLOCK_SHADE_GRACE_MS &&
+                !inUnlockGrace &&
                 isShadeWindowVisible(snapshot)
         } catch (_: Exception) {
             false
