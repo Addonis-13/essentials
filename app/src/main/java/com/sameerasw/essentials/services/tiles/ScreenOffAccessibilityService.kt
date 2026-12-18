@@ -510,6 +510,7 @@ class ScreenOffAccessibilityService :
                     when (intent?.action) {
                         Intent.ACTION_SCREEN_ON -> {
                             isScreenOn = true
+                            keyguardWasLocked = keyguardManager.isKeyguardLocked
                             notificationLightingHandler.onScreenOn()
                             ambientGlanceHandler.dismissImmediately()
                             aodForceTurnOffHandler.removeOverlay()
@@ -877,6 +878,11 @@ class ScreenOffAccessibilityService :
 
     @Volatile
     private var lastUnlockAt = 0L
+
+    // The lock screen is drawn in the NotificationShade window, which stays up and focused through the
+    // unlock animation, while USER_PRESENT only arrives once it is over: start the grace as soon as the keyguard drops.
+    @Volatile
+    private var keyguardWasLocked = false
     private var shadeExpandedNow = false
 
     // Window queries are binder calls, so they run on their own thread, once per burst of events, and only the results hop to main
@@ -892,8 +898,19 @@ class ScreenOffAccessibilityService :
             null
         }
         val fullscreen = fullscreenOf(snapshot)
+        val keyguardLocked = try {
+            keyguardManager.isKeyguardLocked
+        } catch (_: Exception) {
+            false
+        }
+        if (keyguardWasLocked && !keyguardLocked) {
+            lastUnlockAt = android.os.SystemClock.elapsedRealtime()
+            windowHandler.removeCallbacks(shadeRecheckRunnable)
+            windowHandler.postDelayed(shadeRecheckRunnable, UNLOCK_SHADE_GRACE_MS + 100)
+        }
+        keyguardWasLocked = keyguardLocked
         val shadeExpanded = try {
-            isScreenOn && !keyguardManager.isKeyguardLocked &&
+            isScreenOn && !keyguardLocked &&
                 android.os.SystemClock.elapsedRealtime() - lastUnlockAt > UNLOCK_SHADE_GRACE_MS &&
                 isShadeWindowVisible(snapshot)
         } catch (_: Exception) {
