@@ -188,6 +188,9 @@ class IslandCoordinator(
     // SCREEN_OFF only goes out once the display has settled into the always-on display (and never if the service
     // starts while the screen is off), so the island stayed drawn over the AOD meanwhile: follow the display itself too.
     private var isScreenOff = service.getSystemService(PowerManager::class.java)?.isInteractive == false || isDisplayDozingOrOff()
+
+    // A screensaver keeps the display on and the device interactive (no SCREEN_OFF), so the island stayed drawn over it.
+    private var isDreaming = false
     private var isLandscape = false
     private var colorRevision by mutableIntStateOf(0)
     private var isFullscreenApp = false
@@ -206,8 +209,8 @@ class IslandCoordinator(
         get() = isWindowSuppressed ||
             when (settings.getIslandShowWhen()) {
                 SettingsRepository.ISLAND_SHOW_WHEN_ALWAYS -> false
-                SettingsRepository.ISLAND_SHOW_WHEN_SCREEN_ON -> isScreenOff
-                else -> isScreenOff || keyguardManager?.isKeyguardLocked == true
+                SettingsRepository.ISLAND_SHOW_WHEN_SCREEN_ON -> isScreenOff || isDreaming
+                else -> isScreenOff || isDreaming || keyguardManager?.isKeyguardLocked == true
             } ||
             (settings.isIslandHideOnShadeEnabled() && isShadeExpanded)
 
@@ -297,7 +300,13 @@ class IslandCoordinator(
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> isScreenOff = true
-                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> isScreenOff = isDisplayDozingOrOff()
+                Intent.ACTION_SCREEN_ON -> isScreenOff = isDisplayDozingOrOff()
+                Intent.ACTION_USER_PRESENT -> {
+                    isScreenOff = isDisplayDozingOrOff()
+                    isDreaming = false
+                }
+                Intent.ACTION_DREAMING_STARTED -> isDreaming = true
+                Intent.ACTION_DREAMING_STOPPED -> isDreaming = false
                 else -> return
             }
             onScreenStateChanged()
@@ -356,6 +365,8 @@ class IslandCoordinator(
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_USER_PRESENT)
+                addAction(Intent.ACTION_DREAMING_STARTED)
+                addAction(Intent.ACTION_DREAMING_STOPPED)
             },
         )
         service.registerReceiver(powerSaveReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
