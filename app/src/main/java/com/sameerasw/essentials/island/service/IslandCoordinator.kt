@@ -437,7 +437,11 @@ class IslandCoordinator(
         }
     }
 
+    // Fired for every touch outside the island, before any island handling
+    var onTouchOutside: (() -> Unit)? = null
+
     private fun onOutsideTouch() {
+        onTouchOutside?.invoke()
         if (!running || !settings.isIslandDismissOnOutsideEnabled()) return
         if (textInputActive) return
         if (settings.getIslandPreviewStage() == SettingsRepository.ISLAND_PREVIEW_STAGE_EXPANDED) return

@@ -66,6 +66,7 @@ import com.sameerasw.essentials.utils.CameraSession
 import com.sameerasw.essentials.utils.FreezeManager
 import com.sameerasw.essentials.utils.PowerButtonGestures
 import com.sameerasw.essentials.utils.BubbleWindowDetector
+import com.sameerasw.essentials.utils.KeyguardShadeDetector
 import com.sameerasw.essentials.utils.VolumePanelDetector
 import com.sameerasw.essentials.utils.media.AppVolumeController
 import com.sameerasw.essentials.utils.performHapticFeedback
@@ -474,6 +475,7 @@ class ScreenOffAccessibilityService :
         }
         islandOverlayHandler.onCameraOccupiedChanged = { duoOverlayHandler.setIslandVisible(it) }
         islandOverlayHandler.onExpandedChanged = { duoOverlayHandler.setIslandExpanded(it) }
+        islandOverlayHandler.onTouchOutside = { if (isScreenOn && keyguardManager.isKeyguardLocked) onLockscreenTouch() }
         duoOverlayHandler.openBrief = { islandOverlayHandler.openBrief() }
         islandOverlayHandler.onDismissedChanged = { duoOverlayHandler.setIslandDismissed(it) }
         duoOverlayHandler.showIsland = { islandOverlayHandler.showDismissed() }
@@ -534,6 +536,8 @@ class ScreenOffAccessibilityService :
                             islandOverlayHandler.setShadeExpanded(false)
                             duoOverlayHandler.setShadeExpanded(false)
                             shadeExpandedNow = false
+                            shadeOverKeyguard = false
+                            windowHandler.removeCallbacks(keyguardShadeScanRunnable)
                             appFlowHandler.clearAuthenticated()
                             appFlowHandler.clearConsciousGate()
                             scheduleFreeze()
@@ -880,6 +884,31 @@ class ScreenOffAccessibilityService :
     private var lastUnlockAt = 0L
     private var shadeExpandedNow = false
 
+    // The shade pulled down over the lock screen, which the window list can't show (see KeyguardShadeDetector)
+    @Volatile
+    private var shadeOverKeyguard = false
+    private val keyguardShadeScanRunnable = Runnable { scanKeyguardShade() }
+
+    // Opening or closing the shade always starts with a touch, which the island sees as an outside touch
+    private fun onLockscreenTouch() {
+        windowHandler.removeCallbacks(keyguardShadeScanRunnable)
+        KEYGUARD_SHADE_SCAN_DELAYS_MS.forEach { windowHandler.postDelayed(keyguardShadeScanRunnable, it) }
+    }
+
+    private fun scanKeyguardShade() {
+        val open = try {
+            isScreenOn && keyguardManager.isKeyguardLocked && KeyguardShadeDetector.isShadeOpen(this)
+        } catch (_: Exception) {
+            false
+        }
+        // The island steps aside meanwhile, so no outside touch will tell when the shade closes: keep checking
+        if (open) windowHandler.postDelayed(keyguardShadeScanRunnable, KEYGUARD_SHADE_RECHECK_MS)
+        if (open != shadeOverKeyguard) {
+            shadeOverKeyguard = open
+            requestWindowScan()
+        }
+    }
+
     // Window queries are binder calls, so they run on their own thread, once per burst of events, and only the results hop to main
     private fun requestWindowScan() {
         if (windowScanQueued.compareAndSet(false, true)) windowHandler.post(windowScanRunnable)
@@ -894,9 +923,13 @@ class ScreenOffAccessibilityService :
         }
         val fullscreen = fullscreenOf(snapshot)
         val shadeExpanded = try {
-            isScreenOn && !keyguardManager.isKeyguardLocked &&
-                android.os.SystemClock.elapsedRealtime() - lastUnlockAt > UNLOCK_SHADE_GRACE_MS &&
-                isShadeWindowVisible(snapshot)
+            if (keyguardManager.isKeyguardLocked) {
+                isScreenOn && shadeOverKeyguard
+            } else {
+                isScreenOn &&
+                    android.os.SystemClock.elapsedRealtime() - lastUnlockAt > UNLOCK_SHADE_GRACE_MS &&
+                    isShadeWindowVisible(snapshot)
+            }
         } catch (_: Exception) {
             false
         }
@@ -1319,6 +1352,8 @@ class ScreenOffAccessibilityService :
     companion object {
         private val SHADE_WINDOW_TITLES = listOf("NotificationShade", "Notification shade", "Quick settings", "QuickSettings")
         private const val UNLOCK_SHADE_GRACE_MS = 1500L
+        private val KEYGUARD_SHADE_SCAN_DELAYS_MS = listOf(150L, 450L, 900L, 1500L)
+        private const val KEYGUARD_SHADE_RECHECK_MS = 500L
 
         var instance: ScreenOffAccessibilityService? = null
 
