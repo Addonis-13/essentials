@@ -9,12 +9,14 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.Display
 import android.view.WindowManager
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -183,7 +185,9 @@ class IslandCoordinator(
     private val spec = MutableStateFlow(IslandLayoutSpec())
     private val showRing = MutableStateFlow(false)
 
-    private var isScreenOff = false
+    // SCREEN_OFF only goes out once the display has settled into the always-on display (and never if the service
+    // starts while the screen is off), so the island stayed drawn over the AOD meanwhile: follow the display itself too.
+    private var isScreenOff = service.getSystemService(PowerManager::class.java)?.isInteractive == false || isDisplayDozingOrOff()
     private var isLandscape = false
     private var colorRevision by mutableIntStateOf(0)
     private var isFullscreenApp = false
@@ -293,13 +297,53 @@ class IslandCoordinator(
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> isScreenOff = true
-                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> isScreenOff = false
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> isScreenOff = isDisplayDozingOrOff()
                 else -> return
             }
-            if (!running) return
-            applySuppression()
-            applyVisibilityRules()
-            plugins.forEach { it.onScreenStateChanged() }
+            onScreenStateChanged()
+        }
+    }
+
+    private fun onScreenStateChanged() {
+        if (!running) return
+        applySuppression()
+        applyVisibilityRules()
+        plugins.forEach { it.onScreenStateChanged() }
+    }
+
+    private fun isDisplayDozingOrOff(): Boolean =
+        when ((service.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager)?.getDisplay(Display.DEFAULT_DISPLAY)?.state) {
+            Display.STATE_OFF, Display.STATE_DOZE, Display.STATE_DOZE_SUSPEND -> true
+            else -> false
+        }
+
+    // The display enters doze (AOD) before SCREEN_OFF is broadcast: hide the island as soon as it does
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId != Display.DEFAULT_DISPLAY) return
+            val off = isDisplayDozingOrOff()
+            if (off == isScreenOff) return
+            isScreenOff = off
+            onScreenStateChanged()
+        }
+    }
+
+    private fun registerDisplayListener() {
+        val displayManager = service.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= 36) {
+                // Display state changes are only delivered to listeners that ask for them
+                displayManager.registerDisplayListener(
+                    { mainHandler.post(it) },
+                    DisplayManager.EVENT_TYPE_DISPLAY_STATE,
+                    displayListener,
+                )
+            } else {
+                displayManager.registerDisplayListener(displayListener, mainHandler)
+            }
+        } catch (_: Exception) {
         }
     }
 
@@ -315,6 +359,7 @@ class IslandCoordinator(
             },
         )
         service.registerReceiver(powerSaveReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+        registerDisplayListener()
         controller.fallbackTapKey = { BriefPlugin.ITEM_KEY.takeIf { settings.isIslandBriefEnabled() } }
         controller.opensOnExpandedTap = { it.key != BriefPlugin.ITEM_KEY && settings.isIslandTapToOpenExpandedEnabled() }
         controller.onStageChanged = { stage ->
@@ -627,6 +672,10 @@ class IslandCoordinator(
         }
         try {
             service.unregisterReceiver(powerSaveReceiver)
+        } catch (_: Exception) {
+        }
+        try {
+            (service.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager)?.unregisterDisplayListener(displayListener)
         } catch (_: Exception) {
         }
         stop()
