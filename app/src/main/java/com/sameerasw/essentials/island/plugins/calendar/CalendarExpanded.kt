@@ -30,6 +30,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
+import kotlin.math.roundToInt
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
@@ -52,6 +56,10 @@ import com.sameerasw.essentials.island.ui.components.RollingText
 import com.sameerasw.essentials.island.ui.components.accentGlow
 import com.sameerasw.essentials.utils.UpcomingCalendarEvent
 import java.util.Date
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 
 @Composable
 fun CalendarExpanded(
@@ -142,6 +150,82 @@ fun CalendarExpanded(
 }
 
 @Composable
+fun CalendarGroupExpanded(
+    events: List<UpcomingCalendarEvent>,
+    icons: Map<Long, String>,
+    title: String,
+    countdown: String,
+    showGlow: Boolean,
+    onOpen: (UpcomingCalendarEvent) -> Unit,
+    onHideAll: () -> Unit,
+    scope: IslandExpandedScope,
+) {
+    val spec = scope.spec
+    val context = LocalContext.current
+    val sidePadding = spec.expandedPadding + spec.expandedCorner * 0.35f
+    val lead = events.first()
+    val leadColor = lead.calendarColor?.let { Color(soften(it)) } ?: islandAccent()
+    val glowColor = spec.glowColor ?: leadColor
+    IslandSurfaceAccent(leadColor)
+    val timeSettings = remember { SettingsRepository(context) }
+    val timeText = { millis: Long -> IslandTimeFormat.format(context, timeSettings, millis) }
+    val allDay = stringResource(R.string.island_calendar_all_day)
+    val detailStyle = IslandTextStyles.body.copy(color = islandTextColor(), fontSize = 15.sp, lineHeight = 20.sp)
+
+    Box(propagateMinConstraints = true) {
+        if (!SurfaceBackdrop { Box(Modifier.fillMaxSize().accentGlow(glowColor, showGlow, scope.cameraClearance, spec.glowIntensity)) }) {
+            Box(Modifier.matchParentSize().accentGlow(glowColor, showGlow, scope.cameraClearance, spec.glowIntensity))
+        }
+        Column(Modifier.fillMaxWidth().padding(spec.expandedOutset)) {
+            Spacer(Modifier.height(spec.expandedTopPadding))
+            scope.CameraRow(
+                title = title,
+                start = {
+                    Box(Modifier.size(spec.cellSize), contentAlignment = Alignment.Center) {
+                        CalendarGlyph(icons[lead.calendarId], size = 20.dp, tint = leadColor)
+                    }
+                },
+                end = { RollingText(countdown) },
+            )
+            Spacer(Modifier.height(4.dp))
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
+            ) {
+                events.forEach { event ->
+                    val color = event.calendarColor?.let { Color(soften(it)) } ?: islandAccent()
+                    val range = when {
+                        event.allDay -> allDay
+                        event.endTimeMillis > event.startTimeMillis -> "${timeText(event.startTimeMillis)} – ${timeText(event.endTimeMillis)}"
+                        else -> timeText(event.startTimeMillis)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { onOpen(event) }.padding(horizontal = sidePadding, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(Modifier.size(10.dp).background(color, CircleShape))
+                        Column(Modifier.weight(1f)) {
+                            Text(event.title, style = detailStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(range, style = IslandTextStyles.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            ConnectedButtonRow(
+                height = 36.dp,
+                modifier = Modifier.padding(horizontal = sidePadding),
+                container = Color.White.copy(alpha = 0.2f),
+                items = listOf(
+                    ConnectedItem(onHideAll) { ConnectedTextLabel(stringResource(R.string.island_action_hide)) },
+                ),
+            )
+            Spacer(Modifier.height(spec.expandedBottomPadding))
+        }
+    }
+}
+
+@Composable
 private fun DetailRow(icon: Int, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         IslandIcon(icon, size = 16.dp, tint = Color.White.copy(alpha = 0.72f))
@@ -153,6 +237,35 @@ private fun DetailRow(icon: Int, text: String) {
 fun CalendarGlyph(icon: String?, size: Dp, tint: Color) {
     IslandIcon(rememberCalendarIconRes(icon), tint = tint, size = size)
 }
+
+// Icon and count as one tight badge: the digit, at the island text size, is centred on the calendar
+// frame by its drawn height (not its line box, which carries extra room above the digit)
+@Composable
+fun CalendarCountBadge(icon: String?, count: Int, tint: Color) {
+    val style = IslandTextStyles.compact
+    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+        CalendarGlyph(icon, size = BADGE_ICON, tint = tint)
+        Text(
+            count.toString(),
+            style = style,
+            maxLines = 1,
+            modifier = Modifier.layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                val box = BADGE_ICON.toPx()
+                val baseline = placeable[FirstBaseline].takeIf { it != AlignmentLine.Unspecified } ?: placeable.height
+                val digitHeight = style.fontSize.toPx() * DIGIT_HEIGHT
+                val target = box / 2f + BADGE_FRAME_CENTER.toPx() + digitHeight / 2f
+                layout(placeable.width, box.roundToInt()) { placeable.place(0, (target - baseline).roundToInt()) }
+            },
+        )
+    }
+}
+
+private val BADGE_ICON = 18.dp
+// The calendar frame sits this far below the middle of its box (rings on top), measured on screen
+private val BADGE_FRAME_CENTER = 0.2.dp
+// Height of a lining digit relative to the font size
+private const val DIGIT_HEIGHT = 0.73f
 
 @Composable
 fun rememberCalendarIconRes(icon: String?): Int {

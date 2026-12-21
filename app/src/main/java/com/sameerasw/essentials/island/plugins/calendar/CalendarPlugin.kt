@@ -12,6 +12,7 @@ import java.util.Date
 import java.util.Locale
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.unit.dp
+import com.sameerasw.essentials.R
 import com.sameerasw.essentials.data.repository.SettingsRepository
 import com.sameerasw.essentials.island.model.CompactCell
 import com.sameerasw.essentials.island.model.CompactPlacement
@@ -40,6 +41,7 @@ class CalendarPlugin : BaseIslandPlugin() {
         SettingsRepository.KEY_ISLAND_CALENDAR_ICON_ONLY,
         SettingsRepository.KEY_ISLAND_CALENDAR_HIDE_NOW,
         SettingsRepository.KEY_ISLAND_CALENDAR_SHOW_ONGOING,
+        SettingsRepository.KEY_ISLAND_CALENDAR_GROUP,
         SettingsRepository.KEY_ISLAND_TIME_FORMAT,
         SettingsRepository.KEY_ISLAND_TIME_LEADING_ZERO,
         SettingsRepository.KEY_ISLAND_TIME_PERIOD,
@@ -104,17 +106,19 @@ class CalendarPlugin : BaseIslandPlugin() {
         val now = System.currentTimeMillis()
         val hiddenKeys = pruneHidden(now)
         val (hidden, visible) = events.partition { eventKey(it) in hiddenKeys }
-        val shown = selection(visible, now)
+        val grouped = settings.getBoolean(SettingsRepository.KEY_ISLAND_CALENDAR_GROUP, true)
+        val shown = selection(visible, now, grouped)
         val parked = if (settings.isIslandBriefEnabled()) hidden.take(MAX_EVENTS) else emptyList()
-        publish(shown.map { item(it, now, hidden = false) } + parked.map { item(it, now, hidden = true) })
+        val active = if (grouped && shown.size > 1) listOf(groupItem(shown, now)) else shown.map { item(it, now, hidden = false) }
+        publish(active + parked.map { item(it, now, hidden = true) })
     }
 
-    private fun selection(events: List<UpcomingCalendarEvent>, now: Long): List<UpcomingCalendarEvent> {
+    private fun selection(events: List<UpcomingCalendarEvent>, now: Long, grouped: Boolean): List<UpcomingCalendarEvent> {
         val (ongoing, upcoming) = events.partition { it.startTimeMillis <= now }
         val next = upcoming.firstOrNull()
         val nextGroup = next?.let { n -> upcoming.filter { it.startTimeMillis / 60_000L == n.startTimeMillis / 60_000L } }.orEmpty()
         val shown = if (ongoing.isEmpty() || (next != null && isUrgent(next, now))) nextGroup else ongoing
-        return shown.take(MAX_EVENTS)
+        return if (grouped) shown else shown.take(MAX_EVENTS)
     }
 
     private fun isUrgent(e: UpcomingCalendarEvent, now: Long): Boolean {
@@ -174,6 +178,79 @@ class CalendarPlugin : BaseIslandPlugin() {
             compactVisible = !hidden,
             chip = true,
         )
+    }
+
+    // Events that start together (or run together) share one bubble instead of one each
+    private fun groupItem(events: List<UpcomingCalendarEvent>, now: Long): IslandItem {
+        val lead = events.first()
+        val start = events.minOf { it.startTimeMillis }
+        val full = CalendarEventUtil.formatRelativeTime(context, start, now)
+        val short = if (settings.getBoolean(SettingsRepository.KEY_ISLAND_CALENDAR_COMPACT_TIME, false) && start - now >= 60 * 60_000L) {
+            IslandTimeFormat.format(context, settings, start, period = false)
+        } else {
+            CalendarEventUtil.formatRelativeTimeCompact(start, now)
+        }
+        val iconOnly = settings.getBoolean(SettingsRepository.KEY_ISLAND_CALENDAR_ICON_ONLY, false)
+        val hideNow = iconOnly || (start <= now && settings.getBoolean(SettingsRepository.KEY_ISLAND_CALENDAR_HIDE_NOW, false))
+        val showGlow = settings.isIslandShowGlowEnabled()
+        val icons = settings.getIslandCalendarIcons()
+        val icon = icons[lead.calendarId]
+        val urgent = events.any { isUrgent(it, now) }
+        val count = events.size
+        val key = "$ITEM_KEY:group"
+        val countLabel = context.getString(R.string.island_calendar_events_count, count)
+        val chip = "$short · $count"
+        return IslandItem(
+            key = key,
+            chipLabel = chip.takeUnless { hideNow },
+            priority = IslandPriority.CALENDAR,
+            priorityOverride = IslandPriority.CALENDAR_OVERRIDE.takeIf { urgent },
+            bypassLauncherOnly = urgent,
+            placement = CompactPlacement.Dynamic,
+            contentId = events.joinToString("|") { eventKey(it) },
+            compact = if (hideNow) {
+                listOf(CompactCell("$key.icon") { CalendarCountBadge(icon, count, tint = islandAccent()) })
+            } else {
+                listOf(
+                    CompactCell("$key.icon") { CalendarGlyph(icon, size = 18.dp, tint = islandAccent()) },
+                    CompactCell("$key.time", edgePadded = true) { RollingText(chip) },
+                )
+            },
+            line = LineContent(
+                icon = { CalendarGlyph(icon, size = 20.dp, tint = islandAccent()) },
+                start = "${lead.title}  +${count - 1}",
+                end = full,
+            ),
+            expanded = ExpandedContent { scope ->
+                CalendarGroupExpanded(
+                    events = events,
+                    icons = icons,
+                    title = countLabel,
+                    countdown = short,
+                    showGlow = showGlow,
+                    onOpen = { e ->
+                        openEvent(e)
+                        scope.collapse()
+                    },
+                    onHideAll = {
+                        val stored = settings.getIslandCalendarHiddenEvents()
+                        settings.setIslandCalendarHiddenEvents(stored + events.map { eventKey(it) })
+                        scope.collapse()
+                    },
+                    scope = scope,
+                )
+            },
+            onOpen = { openDay(start) },
+            chip = true,
+        )
+    }
+
+    private fun openDay(millis: Long) {
+        val intent = Intent(Intent.ACTION_VIEW, CalendarContract.CONTENT_URI.buildUpon().appendPath("time").appendPath(millis.toString()).build())
+        try {
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {
+        }
     }
 
     private fun eventKey(e: UpcomingCalendarEvent): String =
