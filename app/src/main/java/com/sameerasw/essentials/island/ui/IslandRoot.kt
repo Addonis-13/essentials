@@ -738,13 +738,29 @@ private fun IslandRootContent(
         slot.right = right
         slot.shown = bubble != null && stage == IslandStage.Compact
         if (stage == IslandStage.Line || stage == IslandStage.Expanded) slot.tucking = true
+        if (stage == IslandStage.Hidden) {
+            slot.wasHidden = true
+            slot.returning = false
+        } else {
+            if (slot.wasHidden) slot.returning = slot.shown && !bubbleOnlyLayout
+            if (!slot.shown) slot.returning = false
+            slot.wasHidden = false
+        }
         LaunchedEffect(slot.shown, stage) {
             if (inspection) {
                 slot.catchUp.snapTo(if (slot.shown) 1f else 0f)
                 return@LaunchedEffect
             }
             if (slot.shown) {
-                if (slot.tucking && !bubbleOnlyLayout) {
+                if (slot.returning) {
+                    slot.tucking = false
+                    slot.absorbing = false
+                    // Slides out at the pace the island opens, so both ends of the pair leave the camera together
+                    snapshotFlow { returnProgress(squash.value) }.first {
+                        slot.catchUp.snapTo(it)
+                        it >= 1f
+                    }
+                } else if (slot.tucking && !bubbleOnlyLayout) {
                     slot.absorbing = false
                     delay(IslandMotion.BUBBLE_POP_DELAY_MS.toLong())
                     slot.catchUp.animateTo(1f, IslandMotion.splitBubble())
@@ -757,6 +773,7 @@ private fun IslandRootContent(
                 }
                 slot.tucking = false
                 slot.absorbing = false
+                slot.returning = false
             } else {
                 slot.catchUp.animateTo(
                     0f,
@@ -871,7 +888,7 @@ private fun IslandRootContent(
     val bubbleGapPx = with(density) { (spec.contentGap + 4.dp).roundToPx() }
     fun slotProgress(slot: IslandBubbleSlot): Float =
         if (spec.growDirection == 0 && (hasCompactCells || stage == IslandStage.Hidden)) {
-            slot.catchUp.value.coerceIn(0f, 1f)
+            if (slot.returning) 1f else slot.catchUp.value.coerceIn(0f, 1f)
         } else {
             0f
         }
@@ -879,7 +896,7 @@ private fun IslandRootContent(
     @Composable
     fun rememberCompactBubble(slot: IslandBubbleSlot): CompactBubble = remember(slot, bubblesBesideCells, bubbleGapPx) {
         CompactBubble(
-            progress = { if (bubblesBesideCells) slot.catchUp.value.coerceIn(0f, 1f) else 0f },
+            progress = { if (!bubblesBesideCells) 0f else if (slot.returning) 1f else slot.catchUp.value.coerceIn(0f, 1f) },
             side = slot::side,
             extent = { bubbleGapPx + slot.widthLive() },
         )
@@ -921,7 +938,7 @@ private fun IslandRootContent(
         if (currentState.stage == IslandStage.Hidden) return (shiftHold[0] * (1f - widthProgress())).roundToInt()
         shiftHold[0] = (lineShift.value * (1f - collapse.value.coerceIn(0f, 1f)) + restingShiftPx()) * centering()
         val shift = shiftHold[0].roundToInt()
-        if (currentState.stage != IslandStage.Compact || spec.growDirection != 0 || cameraSlotPx == 0) return shift
+        if (currentState.stage != IslandStage.Compact || spec.growDirection != 0 || cameraSlotPx == 0 || slots.any { it.returning }) return shift
         val limit = ((width - cameraSlotPx) / 2 - CompactCellWidths.nearSide).coerceAtLeast(0)
         return shift.coerceIn(-limit, limit)
     }
@@ -949,7 +966,8 @@ private fun IslandRootContent(
             slot.tucking || stage == IslandStage.Hidden -> cameraBubbleX(slot)
             else -> lerpSide(slot, surfaceLeft(width), surfaceLeft(width) + width - slot.widthLive())
         }
-        val x = (startX + (endX - startX) * slot.catchUp.value.coerceIn(0f, SPLIT_OVERSHOOT)).roundToInt()
+        val out = if (slot.returning) returnProgress(squash.value) else slot.catchUp.value
+        val x = (startX + (endX - startX) * out.coerceIn(0f, SPLIT_OVERSHOOT)).roundToInt()
         return when {
             slot.side() >= 1f -> maxOf(x, windowWidth / 2 - bubbleSizePx / 2)
             slot.side() <= 0f -> minOf(x, windowWidth / 2 + bubbleSizePx / 2 - slot.widthLive())
@@ -1940,7 +1958,7 @@ private fun IslandRootContent(
                 }
                 .animateContentSize(
                     animationSpec = when {
-                        IslandLiveResize.active || (stage == IslandStage.Compact && bubblesResizing) -> snap()
+                        IslandLiveResize.active || (stage == IslandStage.Compact && (bubblesResizing || slots.any { it.returning })) -> snap()
                         stage == IslandStage.Expanded && focusedItem?.key == BriefPlugin.ITEM_KEY -> IslandMotion.sizeSteady
                         stage == IslandStage.Expanded || stage == IslandStage.Line -> IslandMotion.size
                         stage == IslandStage.Compact && compactSettled -> IslandMotion.compactSize
@@ -2603,6 +2621,9 @@ private fun bondedShape(progress: Float, compactHeightPx: Float, expandedCornerP
 
 private const val VANISH_MS = 220
 private const val SPLIT_OVERSHOOT = 1.15f
+
+/** How far the island has opened out of the camera, in step with its own width. */
+private fun returnProgress(squash: Float): Float = 1f - ((squash - 0.2f) / 0.8f).coerceIn(0f, 1f)
 
 private fun lerp(a: Int, b: Int, t: Float): Int = (a + (b - a) * t).roundToInt()
 

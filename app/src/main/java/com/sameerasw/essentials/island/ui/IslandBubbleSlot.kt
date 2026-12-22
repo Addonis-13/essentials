@@ -21,6 +21,10 @@ internal class IslandBubbleSlot(val id: String, initialRight: Boolean, initialWi
     val mostlyShown by derivedStateOf { catchUp.value > 0.5f }
     var tucking by mutableStateOf(false)
     var absorbing by mutableStateOf(false)
+
+    /** Back from hidden with this bubble: the island is laid out for it from the first frame instead of making room once it has grown. */
+    var returning by mutableStateOf(false)
+    var wasHidden = false
     var anchorWidth = 0
     var right = initialRight
     var shown = false
